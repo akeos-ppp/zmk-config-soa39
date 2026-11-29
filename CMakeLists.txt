@@ -1,0 +1,10 @@
+if(CONFIG_SHIELD_SOA39_R OR CONFIG_SHIELD_SOA39_L)
+  target_sources(app PRIVATE src/tps43_raw.c src/nickey/behavior_peripheral_invoke.c)
+  target_include_directories(app PRIVATE ${ZEPHYR_ZMK_DRIVER_IQS9151_MODULE_DIR}/drivers/input)
+  if(CONFIG_SHIELD_SOA39_R)
+    target_sources(app PRIVATE src/right_pad.c src/nickey/input_processor_circle_keys.c
+                        src/nickey/input_processor_touch_swipe.c)
+  else()
+    target_sources(app PRIVATE src/left_pad.c)
+  endif()
+endif()

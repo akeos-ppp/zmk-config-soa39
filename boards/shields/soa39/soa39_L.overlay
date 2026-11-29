@@ -37,3 +37,18 @@
     // Pre-set WS2812 to blue color (0x0000FF)
 };
 
+
+&xiao_serial { status = "disabled"; };
+&spi0 { status = "disabled"; };
+#include "tps43_bus.dtsi"
+/ {
+    split_inputs {
+        #address-cells = <1>;
+        #size-cells = <0>;
+        left_pad_split: pad@0 {
+            compatible = "zmk,input-split";
+            reg = <0>;
+            device = <&tps>;
+        };
+    };
+};

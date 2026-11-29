@@ -1,0 +1,26 @@
+&i2c1 { status = "disabled"; };
+&uicr { nfct-pins-as-gpios; };
+
+&pinctrl {
+    tps_bus_on: tps_bus_on { group1 {
+        psels = <NRF_PSEL(TWIM_SDA, 1, 7)>, <NRF_PSEL(TWIM_SCL, 1, 3)>;
+    }; };
+    tps_bus_sleep: tps_bus_sleep { group1 {
+        psels = <NRF_PSEL(TWIM_SDA, 1, 7)>, <NRF_PSEL(TWIM_SCL, 1, 3)>;
+        low-power-enable;
+    }; };
+};
+
+&i2c0 {
+    status = "okay";
+    compatible = "nordic,nrf-twim";
+    pinctrl-0 = <&tps_bus_on>;
+    pinctrl-1 = <&tps_bus_sleep>;
+    pinctrl-names = "default", "sleep";
+    clock-frequency = <I2C_BITRATE_STANDARD>;
+    tps: trackpad@74 {
+        compatible = "azoteq,tps43-raw";
+        reg = <0x74>;
+        rdy-gpios = <&gpio1 5 GPIO_ACTIVE_HIGH>;
+    };
+};

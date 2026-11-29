@@ -1,0 +1,43 @@
+# Bundled binding mirror; keep identical to the standalone touch-swipe binding.
+description: One horizontal or vertical swipe per complete touch, with configurable ZMK keycodes
+compatible: "zmk,input-processor-touch-swipe"
+include: ip_zero_param.yaml
+properties:
+  hwheel-code:
+    type: int
+    required: true
+  wheel-code:
+    type: int
+    required: true
+  touch-code:
+    type: int
+    description: TOUCH key code delimiting a touch. Omit for sensors without one and set idle-reset-ms.
+  idle-reset-ms:
+    type: int
+    default: 0
+    description: When positive, a WHEEL/HWHEEL gap longer than this starts a new touch (for sensors without a TOUCH event).
+  threshold:
+    type: int
+    default: 8
+    description: Positive minimum net horizontal wheel units.
+  axis-ratio:
+    type: int
+    default: 2
+    description: Positive horizontal magnitude to total vertical travel ratio.
+  left-keycode:
+    type: int
+    required: true
+    description: Encoded ZMK keycode tapped on a negative horizontal swipe.
+  right-keycode:
+    type: int
+    required: true
+    description: Encoded ZMK keycode tapped on a positive horizontal swipe.
+  up-keycode:
+    type: int
+    description: Optional encoded ZMK keycode tapped on a positive vertical (WHEEL) swipe.
+  down-keycode:
+    type: int
+    description: Optional encoded ZMK keycode tapped on a negative vertical (WHEEL) swipe.
+  vertical-threshold:
+    type: int
+    description: Positive minimum net vertical wheel units; defaults to threshold.

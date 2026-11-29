@@ -1,0 +1,13 @@
+description: TPS43-201A-S raw contact reports for the Nickey gesture recognizers
+compatible: "azoteq,tps43-raw"
+include: i2c-device.yaml
+properties:
+  rdy-gpios:
+    type: phandle-array
+    required: true
+  swap-xy:
+    type: boolean
+  invert-x:
+    type: boolean
+  invert-y:
+    type: boolean

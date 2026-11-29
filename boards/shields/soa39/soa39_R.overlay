@@ -1,16 +1,15 @@
 #include "soa39.dtsi"
-#include <dt-bindings/zmk/input_transform.h>
-#include <dt-bindings/input/input-event-codes.h>
+#include <behaviors.dtsi>
+#include <scroll-snap.dtsi>
 #include <input/processors.dtsi>
+#include <dt-bindings/pinctrl/nrf-pinctrl.h>
+#include <dt-bindings/zmk/input_transform.h>
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/pointing.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
 
-&default_transform {
-    col-offset = <5>;
-};
 
-&soa39_physical_layout {
-    kscan = <&kscan_composite>;
-};
-
+&default_transform { col-offset = <5>; };
 &kscan0 {
         col-gpios
             = <&xiao_d 10 GPIO_ACTIVE_HIGH>
@@ -20,74 +19,10 @@
             , <&gpio0 10 GPIO_ACTIVE_HIGH>
             ;
 };
-
-/ {
-    // TTP223 touch sensor: I/O -> D17 (P1.03), Direct mode / Active High
-    kscan_touch: kscan_touch {
-        compatible = "zmk,kscan-gpio-direct";
-        wakeup-source;
-        input-gpios = <&gpio1 3 (GPIO_ACTIVE_HIGH | GPIO_PULL_DOWN)>;
-    };
-
-    kscan_composite: kscan_composite {
-        compatible = "zmk,kscan-composite";
-        wakeup-source;
-        rows = <5>;
-        columns = <5>;
-
-        matrix {
-            kscan = <&kscan0>;
-        };
-
-        touch {
-            kscan = <&kscan_touch>;
-            row-offset = <4>;   // reported as RC(4,0) -> RC(4,5) after col-offset 5
-        };
-    };
-
-    xy_clipper: xy_clipper {
-        compatible = "zmk,input-processor-xy-clipper";
-        #input-processor-cells = <0>;
-        threshold = <20>;
-        invert-x = <0>;
-        invert-y = <0>;
-    };
-
-    trackball_listener {
-        status = "okay";
-        compatible = "zmk,input-listener";
-        device = <&trackball>;
-        // AML (auto mouse layer) disabled: MOUSE layer is now held by the TTP223 touch key
-        // input-processors = <&zip_temp_layer 1 700>;
-
-        scroller {
-            layers = <5>;
-            input-processors =
-                <&xy_clipper>,
-                <&zip_xy_to_scroll_mapper>,
-                <&zip_scroll_scaler 2 5>;
-        };
-    };
-};
+&xiao_serial { status = "disabled"; };
+&spi0 { status = "disabled"; };
 
 &pinctrl {
-    spi0_default: spi0_default {
-        group1 {
-            psels = <NRF_PSEL(SPIM_SCK, 0, 5)>,
-                <NRF_PSEL(SPIM_MOSI, 0, 4)>,
-                <NRF_PSEL(SPIM_MISO, 0, 4)>;
-        };
-    };
-
-    spi0_sleep: spi0_sleep {
-        group1 {
-            psels = <NRF_PSEL(SPIM_SCK, 0, 5)>,
-                <NRF_PSEL(SPIM_MOSI, 0, 4)>,
-                <NRF_PSEL(SPIM_MISO, 0, 4)>;
-            low-power-enable;
-        };
-    };
-
     spi1_default: spi1_default {
         group1 {
             psels = <NRF_PSEL(SPIM_SCK, 0, 20)>,
@@ -106,36 +41,140 @@
     };
 };
 
-// Override led_strip to set red color for right side  
-&led_strip {
-    status = "okay";
-    chain-length = <1>;
-    // Pre-set WS2812 to red color (0xFF0000) for right side identification
-};
-
-&xiao_serial { status = "disabled"; };
-
-&spi0 {
-    status = "okay";
-    compatible = "nordic,nrf-spim";
-    pinctrl-0 = <&spi0_default>;
-    pinctrl-1 = <&spi0_sleep>;
-    pinctrl-names = "default", "sleep";
-    cs-gpios = <&gpio0 9 GPIO_ACTIVE_LOW>;
-
-    trackball: trackball@0 {
-        status = "okay";
-        compatible = "pixart,pmw3610-alt";
-        reg = <0>;
-        spi-max-frequency = <2000000>;
-        irq-gpios = <&gpio1 1 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
-        evt-type = <2>;  // INPUT_EV_REL
-        x-input-code = <0>;  // INPUT_REL_X
-        y-input-code = <1>;  // INPUT_REL_Y
-        cpi = <600>;
-        swap-xy;
-        force-awake;
-        wakeup-source;
+#include "tps43_bus.dtsi"
+/ {
+    split_inputs {
+        #address-cells = <1>;
+        #size-cells = <0>;
+        left_pad_split: pad@0 {
+            compatible = "zmk,input-split";
+            reg = <0>;
+        };
     };
 };
 
+/ {
+    /*
+     * Left pad: one-finger circular motion changes the volume (clockwise =
+     * up, 45 degrees per step). If the direction feels reversed on hardware,
+     * swap the two keycodes.
+     */
+    left_circle_volume: left_circle_volume {
+        compatible = "zmk,input-processor-circle-keys";
+        #input-processor-cells = <0>;
+        x-code = <INPUT_REL_X>;
+        y-code = <INPUT_REL_Y>;
+        /* IQS9151 has no TOUCH event; idle-reset-ms delimits strokes. */
+        touch-code = <INPUT_BTN_TOUCH>;
+        /* Tuned for IQS9151 raw counts; raise if jitter fires steps. */
+        segment-distance = <40>;
+        step-degrees = <45>;
+        max-turn-degrees = <90>;
+        idle-reset-ms = <200>;
+        clockwise-keycode = <C_VOL_UP>;
+        counterclockwise-keycode = <C_VOL_DN>;
+    };
+
+    /*
+     * Left pad (IQS9151): one browser tab switch per two-finger up/down
+     * swipe (Ctrl+Tab = next tab, Ctrl+Shift+Tab = previous tab). The
+     * IQS9151 has no TOUCH event, so a WHEEL gap of idle-reset-ms starts a
+     * new swipe. Horizontal Back/Forward comes from the driver's one-shot
+     * 2F swipe (BTN_8/BTN_9) instead, since SCROLL_X is off on the left.
+     * If the vertical direction is reversed on hardware, swap the keycodes.
+     */
+    left_touch_swipe: left_touch_swipe {
+        compatible = "zmk,input-processor-touch-swipe";
+        #input-processor-cells = <0>;
+        hwheel-code = <INPUT_REL_HWHEEL>;
+        wheel-code = <INPUT_REL_WHEEL>;
+        idle-reset-ms = <150>;
+        /* Raw IQS9151 centroid counts after the 50-count scroll start. */
+        threshold = <150>;
+        vertical-threshold = <150>;
+        axis-ratio = <2>;
+        left-keycode = <C_AC_BACK>;
+        right-keycode = <C_AC_FORWARD>;
+        up-keycode = <LC(LS(TAB))>;
+        down-keycode = <LC(TAB)>;
+    };
+
+    /* Left pad: vertical two-finger motion only switches tabs, never scrolls. */
+    left_wheel_blocker: left_wheel_blocker {
+        compatible = "zmk,input-processor-scaler";
+        #input-processor-cells = <2>;
+        type = <INPUT_EV_REL>;
+        codes = <INPUT_REL_WHEEL>;
+    };
+
+    /*
+     * Left pad gesture keys from the IQS9151 driver:
+     *   BTN_0 1F tap         -> left click
+     *   BTN_1 2F tap         -> middle click
+     *   BTN_8 / BTN_9 2F swipe right / left -> Forward / Back
+     *   BTN_2..BTN_7 (3F, pinch) are disabled in nickey44a_l.conf and
+     *   swallowed here so they never click.
+     * If Back/Forward is reversed on hardware, swap the BTN_8/BTN_9 bindings.
+     */
+    left_iqs9151_key_behaviors: left_iqs9151_key_behaviors {
+        compatible = "zmk,input-processor-behaviors-consume";
+        #input-processor-cells = <0>;
+        type = <INPUT_EV_KEY>;
+        codes = <INPUT_BTN_0 INPUT_BTN_1 INPUT_BTN_2 INPUT_BTN_3 INPUT_BTN_4
+                 INPUT_BTN_5 INPUT_BTN_6 INPUT_BTN_7 INPUT_BTN_8 INPUT_BTN_9>;
+        bindings = <&mkp LCLK>, <&mkp MCLK>, <&none>, <&none>, <&none>,
+                   <&none>, <&none>, <&none>, <&kp C_AC_FORWARD>, <&kp C_AC_BACK>;
+    };
+
+    left_pad_listener: left_pad_listener {
+        compatible = "zmk,input-listener";
+        device = <&left_pad_split>;
+        /*
+         * Map gesture keys, observe the circle (volume), turn WHEEL into tab
+         * switching, then zero WHEEL and X/Y: the left pad never moves the
+         * cursor or scrolls.
+         */
+        input-processors = <&left_iqs9151_key_behaviors>, <&left_circle_volume>,
+                           <&left_touch_swipe>, <&left_wheel_blocker 0 1>,
+                           <&zip_xy_scaler 0 1>;
+    };
+
+    /*
+     * Right pad: Nickey right profile (same gesture mapping as LalaPad Gen2's
+     * Mac layer, right side). The driver reports gestures as INPUT_BTN_x key
+     * events; they are bound directly to behaviors here instead of
+     * LalaPad's virtual key positions (&tp_to_pos).
+     *   BTN_0 1F tap / hold       -> left click (drag)
+     *   BTN_1 2F tap              -> right click
+     *   BTN_2 3F tap              -> Launchpad (LG(L), same as &launch)
+     *   BTN_3 / BTN_4 3F swipe L/R -> previous / next desktop (LC(LEFT) / LC(RIGHT))
+     *   BTN_5 / BTN_6 3F swipe U/D -> Mission Control (LC(UP), same as &mission)
+     *   BTN_7 2F pinch            -> MB5 held + wheel
+     */
+    iqs9151_key_behaviors: iqs9151_key_behaviors {
+        compatible = "zmk,input-processor-behaviors-consume";
+        #input-processor-cells = <0>;
+        type = <INPUT_EV_KEY>;
+        codes = <INPUT_BTN_0 INPUT_BTN_1 INPUT_BTN_2 INPUT_BTN_3
+                 INPUT_BTN_4 INPUT_BTN_5 INPUT_BTN_6 INPUT_BTN_7>;
+        bindings = <&mkp LCLK>, <&mkp RCLK>, <&kp LG(L)>, <&kp LC(LEFT)>,
+                   <&kp LC(RIGHT)>, <&kp LC(UP_ARROW)>, <&kp LC(UP_ARROW)>, <&mkp MB5>;
+    };
+
+    iqs9151_listener: iqs9151_listener {
+        compatible = "zmk,input-listener";
+        device = <&tps>;
+        input-processors = <&iqs9151_key_behaviors>,
+                           <&zip_xy_scaler 3 10>,
+                           <&zip_scroll_scaler 1 48>,
+                           <&zip_scroll_snap>;
+
+        snipe_layer {
+            layers = <1>;
+            input-processors = <&iqs9151_key_behaviors>,
+                               <&zip_xy_scaler 1 10>,
+                               <&zip_scroll_scaler 1 120>,
+                               <&zip_scroll_snap>;
+        };
+    };
+};

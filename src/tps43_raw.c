@@ -29,8 +29,21 @@ static bool configured, contact;
 #else
 #define ROLE left_pad
 #endif
-static void service(struct k_work *work);
-static K_WORK_DELAYABLE_DEFINE(report_work, service);
+/* The sensor may stretch SCL or fail to respond. Only this thread waits on
+ * I2C. Gesture processing stays on the same queue as Nickey's hold timers. */
+static struct k_thread sensor_thread;
+K_THREAD_STACK_DEFINE(sensor_stack, 2048);
+K_SEM_DEFINE(window_ready, 0, 1);
+K_SEM_DEFINE(delivered, 0, 1);
+static struct pad_frame sample;
+static bool reset_gestures, have_sample;
+
+static void deliver(struct k_work *work) {
+    if (reset_gestures) ROLE.reset();
+    if (have_sample) ROLE.process(&sample);
+    k_sem_give(&delivered);
+}
+static K_WORK_DEFINE(delivery, deliver);
 
 static int read_reg(uint16_t reg, uint8_t *out, size_t len) {
     uint8_t address[2];
@@ -83,46 +96,58 @@ static void decode(const uint8_t *buf, struct pad_frame *f) {
     }
 }
 
-static void release_contacts(void) {
-    ROLE.reset();
-    contact = false;
-}
-
-static void service(struct k_work *work) {
+static int read_window(void) {
     /* End at slot 5 Y. For taps and swipes the first two valid slots suffice. */
     uint8_t report[7 + (SLOTS-1)*STRIDE + 4];
-    struct pad_frame frame;
     int err = read_reg(FLAGS, report, sizeof(report));
-    if (!err && (!configured || (report[0] & BIT(7)))) {
-        release_contacts();
+    if (err && !configured) {
+        /* A sleeping IQS572 can NACK the address that wakes it (§8.8.2). */
+        k_sleep(K_MSEC(1));
+        err = read_reg(FLAGS, report, sizeof(report));
+    }
+    if (err) return err;
+    if (!configured || (report[0] & BIT(7))) {
+        reset_gestures = true;
+        contact = false;
         err = setup(report[0] & BIT(7));
         configured = !err;
     }
-    if (!err) {
-        decode(report, &frame);
-        if ((frame.count != 0) != contact) {
+    if (!err && !(report[0] & BIT(7))) {
+        decode(report, &sample);
+        if ((sample.count != 0) != contact) {
             /* Stream while touching so a stationary 600 ms hold gets frames;
              * unoccupied, RDY only wakes the host when an event occurs. */
-            err = write_reg(EVENTS, frame.count ? 0 : IDLE_EVENTS);
-            if (!err) contact = frame.count != 0;
+            err = write_reg(EVENTS, sample.count ? 0 : IDLE_EVENTS);
+            if (!err) contact = sample.count != 0;
         }
+        have_sample = !err;
     }
-    /* The TPS43 closes its communications window on this address-only write.
-     * A NACK on this last transaction is normal. */
-    const uint8_t end_window[] = {0xee, 0xee};
-    i2c_write_dt(&bus, end_window, sizeof(end_window));
-    if (!err) {
-        ROLE.process(&frame);
-        return;
+    /* IQS5xx-B000 §8.7: write one data byte to 0xEEEE, then STOP. */
+    int end_err = write_reg(0xeeee, 0);
+    return err ? err : end_err;
+}
+
+static void poll_sensor(void *a, void *b, void *c) {
+    while (true) {
+        k_sem_take(&window_ready, configured ? K_FOREVER : K_SECONDS(2));
+        reset_gestures = false;
+        have_sample = false;
+        int err = read_window();
+        if (err) {
+            reset_gestures |= configured;
+            have_sample = false;
+            contact = configured = false;
+        }
+        if ((reset_gestures || have_sample) && k_work_submit(&delivery) >= 0) {
+            /* Keep sample stable until the existing gesture queue consumes it. */
+            k_sem_take(&delivered, K_FOREVER);
+        }
+        if (err) k_sleep(K_MSEC(100));
     }
-    if (configured) release_contacts();
-    configured = false;
-    /* A new RDY edge can always wake the worker before this fallback. */
-    k_work_schedule(&report_work, K_SECONDS(2));
 }
 
 static void ready(const struct device *dev, struct gpio_callback *cb, uint32_t pins) {
-    k_work_reschedule(&report_work, K_NO_WAIT);
+    k_sem_give(&window_ready);
 }
 
 static int initialize(const struct device *dev) {
@@ -134,7 +159,10 @@ static int initialize(const struct device *dev) {
     err = gpio_add_callback(rdy.port, &irq);
     if (err) return err;
     err = gpio_pin_interrupt_configure_dt(&rdy, GPIO_INT_EDGE_TO_ACTIVE);
-    if (!err) k_work_schedule(&report_work, K_MSEC(100));
-    return err;
+    if (err) return err;
+    k_sem_give(&window_ready);
+    k_thread_create(&sensor_thread, sensor_stack, K_THREAD_STACK_SIZEOF(sensor_stack),
+                    poll_sensor, NULL, NULL, NULL, K_PRIO_PREEMPT(10), 0, K_MSEC(100));
+    return 0;
 }
 DEVICE_DT_DEFINE(TPS, initialize,NULL,NULL,NULL,POST_KERNEL,81,NULL);

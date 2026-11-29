@@ -28,3 +28,6 @@ include:
  - board: xiao_ble/nrf52840/zmk
    shield: settings_reset
    artifact-name: settings_reset
+ - board: xiao_ble/nrf52840/zmk
+   shield: soausbtest
+   artifact-name: soa39_R_USB_test
